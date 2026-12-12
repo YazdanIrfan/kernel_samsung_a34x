@@ -1,8 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 
-mkdir -p bin
-export PATH="$(pwd)/bin:$PATH"
+REPO_ROOT="$(pwd)"
+mkdir -p "${REPO_ROOT}/bin"
+export PATH="${REPO_ROOT}/bin:$PATH"
 
 sudo apt-get update -y
 sudo apt-get install -y curl wget git patch python3 lz4
@@ -16,19 +17,18 @@ repo init -u https://android.googlesource.com/kernel/manifest -b common-android1
 repo sync -j"$(nproc --all)"
 
 cd prebuilts/clang/host/linux-x86
-wget -O clang-r536225.tar.gz "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel-2025/clang-r536225.tar.gz"
+wget -nv -O clang-r536225.tar.gz "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel-2025/clang-r536225.tar.gz"
 mkdir -p clang-r536225
 tar -xzf clang-r536225.tar.gz -C clang-r536225
 rm -f clang-r536225.tar.gz
 cd kleaf
 sed -i '/# keep sorted/a\    "r536225",' versions.bzl
-cd ../../../../..
-ln -sfn "$(pwd)/aosp-kernel/prebuilts" "$(pwd)/kernel/prebuilts"
+cd "${REPO_ROOT}"
+ln -sfn "${REPO_ROOT}/aosp-kernel/prebuilts" "${REPO_ROOT}/kernel/prebuilts"
 
 # ---------------------------------------------------------------------------
 # Integrate KernelSU-Next (pershoot/dev-susfs) + SUSFS v2.4.0 (android15-6.6)
 # ---------------------------------------------------------------------------
-REPO_ROOT="$(pwd)"
 KERNEL_DIR="${REPO_ROOT}/kernel-6.6"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "${TMP_DIR}"' EXIT
