@@ -40,6 +40,58 @@ git clone --depth=1 -b dev-susfs https://github.com/pershoot/KernelSU-Next.git "
 rm -rf "${KERNEL_DIR}/drivers/kernelsu"
 cp -a "${TMP_DIR}/KernelSU-Next/kernel" "${KERNEL_DIR}/drivers/kernelsu"
 
+echo "[+] Patching KernelSU-Next to block unprivileged [ksu_driver] reboot-magic supercalls..."
+python3 - "${KERNEL_DIR}/drivers/kernelsu" << 'PYEOF'
+import pathlib, sys
+
+ksu_dir = pathlib.Path(sys.argv[1])
+
+# 1. Restrict reboot-magic fd installation in supercall/supercall.c to root or manager only
+sc_path = ksu_dir / "supercall" / "supercall.c"
+sc = sc_path.read_text(encoding="utf-8")
+
+old_susfs = """int ksu_supercall_reboot_handler(void __user **arg)
+{
+    struct ksu_install_fd_tw *tw;"""
+new_susfs = """int ksu_supercall_reboot_handler(void __user **arg)
+{
+    struct ksu_install_fd_tw *tw;
+
+    /* Block unprivileged apps from probing/installing [ksu_driver] */
+    if (!manager_or_root())
+        return 0;"""
+assert sc.count(old_susfs) == 1, f"Expected 1 ksu_supercall_reboot_handler match, got {sc.count(old_susfs)}"
+sc = sc.replace(old_susfs, new_susfs, 1)
+
+old_kp = """    /* Check if this is a request to install KSU fd */
+    if (magic1 == KSU_INSTALL_MAGIC1 && magic2 == KSU_INSTALL_MAGIC2) {
+        struct ksu_install_fd_tw *tw;"""
+new_kp = """    /* Check if this is a request to install KSU fd */
+    if (magic1 == KSU_INSTALL_MAGIC1 && magic2 == KSU_INSTALL_MAGIC2) {
+        struct ksu_install_fd_tw *tw;
+
+        /* Block unprivileged apps from probing/installing [ksu_driver] */
+        if (!manager_or_root())
+            return 0;"""
+assert sc.count(old_kp) == 1, f"Expected 1 reboot_handler_pre match, got {sc.count(old_kp)}"
+sc = sc.replace(old_kp, new_kp, 1)
+sc_path.write_text(sc, encoding="utf-8")
+
+# 2. Defense-in-depth: restrict GET_INFO / GET_INFO_LEGACY / CHECK_SAFEMODE in supercall/dispatch.c
+disp_path = ksu_dir / "supercall" / "dispatch.c"
+disp = disp_path.read_text(encoding="utf-8")
+for name in ("GET_INFO", "GET_INFO_LEGACY", "CHECK_SAFEMODE"):
+    marker = f'.name = "{name}",'
+    idx = disp.find(marker)
+    assert idx != -1, f"Could not find {marker} in dispatch.c"
+    next_perm = disp.find(".perm_check = always_allow", idx)
+    assert next_perm != -1 and next_perm - idx < 200, f"Unexpected perm_check layout for {name}"
+    disp = disp[:next_perm] + ".perm_check = manager_or_root" + disp[next_perm + len(".perm_check = always_allow"):]
+disp_path.write_text(disp, encoding="utf-8")
+
+print("[+] Successfully patched supercall/supercall.c and supercall/dispatch.c")
+PYEOF
+
 # Wire KernelSU-Next into drivers/Makefile and drivers/Kconfig
 grep -q 'kernelsu' "${KERNEL_DIR}/drivers/Makefile" || \
   printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "${KERNEL_DIR}/drivers/Makefile"
