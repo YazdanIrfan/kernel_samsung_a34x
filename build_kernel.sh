@@ -34,11 +34,24 @@ TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "${TMP_DIR}"' EXIT
 
 echo "[+] Cloning pershoot/KernelSU-Next (dev-susfs)..."
-git clone --depth=1 -b dev-susfs https://github.com/pershoot/KernelSU-Next.git "${TMP_DIR}/KernelSU-Next"
+git clone --filter=blob:none -b dev-susfs https://github.com/pershoot/KernelSU-Next.git "${TMP_DIR}/KernelSU-Next"
+
+KSU_GIT_COUNT="$(git -C "${TMP_DIR}/KernelSU-Next" rev-list --count HEAD)"
+KSU_REAL_VERSION="$((30000 + KSU_GIT_COUNT))"
+KSU_REAL_TAG="$(git -C "${TMP_DIR}/KernelSU-Next" describe --tags --abbrev=0 2>/dev/null || echo 'v3.4.2')"
+echo "[+] KernelSU-Next real version: ${KSU_REAL_VERSION} (${KSU_REAL_TAG})"
 
 # Copy directly inside kernel-6.6/drivers/kernelsu so Bazel/Kleaf stays inside its package boundary
 rm -rf "${KERNEL_DIR}/drivers/kernelsu"
 cp -a "${TMP_DIR}/KernelSU-Next/kernel" "${KERNEL_DIR}/drivers/kernelsu"
+
+# Replace broken symlink kernel/include/uapi -> ../../uapi with the real uapi/ directory
+rm -rf "${KERNEL_DIR}/drivers/kernelsu/include/uapi"
+cp -a "${TMP_DIR}/KernelSU-Next/uapi" "${KERNEL_DIR}/drivers/kernelsu/include/uapi"
+
+# Bake real KSU version & tag into Kbuild (since .git is not copied into the kernel tree)
+sed -i "s/KSU_VERSION_FALLBACK := 1/KSU_VERSION_FALLBACK := ${KSU_REAL_VERSION}/" "${KERNEL_DIR}/drivers/kernelsu/Kbuild"
+sed -i "s/KSU_VERSION_TAG_FALLBACK := v0.0.1/KSU_VERSION_TAG_FALLBACK := ${KSU_REAL_TAG}/" "${KERNEL_DIR}/drivers/kernelsu/Kbuild"
 
 echo "[+] Patching KernelSU-Next to block unprivileged [ksu_driver] reboot-magic supercalls..."
 python3 - "${KERNEL_DIR}/drivers/kernelsu" << 'PYEOF'
