@@ -1,128 +1,166 @@
-name: Build boot.image
+name: Build One UI (UN1CA) A34x KSU-Next SUSFS boot.img
 
 on:
   push:
+    branches:
+      - oneui
   pull_request:
+    branches:
+      - oneui
   workflow_dispatch:
     inputs:
       release:
-          description: '🚀 Make a release?'
-          type: boolean
-          required: true
-          default: false
+        description: 'Make a GitHub release?'
+        type: boolean
+        required: true
+        default: false
+      os_version:
+        description: 'One UI / UN1CA boot.img os_version'
+        type: string
+        required: false
+        default: '15.0.0'
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      # 1. Checkout repository with submodules (shallow clone)
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v4
         with:
           submodules: true
           fetch-depth: 1
 
-      - name: Cleanup space
+      - name: Cleanup runner disk space
         run: |
-          sudo apt-get remove --purge -y "php*" "dotnet*" "mysql*" "nodejs*" "clang*" "google*"
+          sudo apt-get remove --purge -y "php*" "dotnet*" "mysql*" "nodejs*" "clang*" "google*" || true
           sudo apt-get autoremove -y
           sudo apt-get clean
-          sudo rm -rf /usr/local
+          sudo rm -rf /usr/local/lib/android /opt/ghc /opt/hostedtoolcache
 
-
-      # 2. Run your custom bash script
-      - name: Run build script
+      - name: Run build script (KSU-Next dev-susfs + SUSFS v2.4.0)
         run: |
           chmod +x ./build_kernel.sh
-          bash build_kernel.sh
+          bash ./build_kernel.sh
 
-      - name: Copy kernel image
+      - name: Copy kernel Image
         run: |
           cp out/target/product/a34x/obj/KLEAF_OBJ/dist/kernel_device_modules-6.6/mgk_64_k66_kernel_aarch64.user/Image Image
-          sha256sum Image >> Image.sha256sum
+          sha256sum Image > Image.sha256sum
 
-      - name: Move out directory
+      - name: Package dist directory
         run: |
           mv out/target/product/a34x/obj/KLEAF_OBJ/dist .
-          cd dist; tar czvf ../dist.tar.gz *
+          cd dist
+          tar czf ../dist.tar.gz *
 
-      - name: Extract the .config file from a kernel image
+      - name: Extract kernel config and build info
         run: |
-          bash kernel-6.6/scripts/extract-ikconfig Image >> kernel_config
+          bash kernel-6.6/scripts/extract-ikconfig Image > kernel_config
 
-          export OSRC_RELEASE="$(cat build_kernel.sh | grep SEC_BUILDNUMBER | tail | sed 's/^export SEC_BUILDNUMBER\=\"//' | sed 's/\"$//' | sed 's/ogki//')"
-          echo "Based on $OSRC_RELEASE Samsung Open Source Kernel source" >> versions.txt
-          echo "osrc_release=$OSRC_RELEASE" >> $GITHUB_ENV
+          export OSRC_RELEASE="$(grep 'SEC_BUILDNUMBER=' build_kernel.sh | tail -n1 | sed 's/^export SEC_BUILDNUMBER="//; s/"$//; s/^ogki//')"
+          export VERSION="$(grep '^VERSION = ' kernel-6.6/Makefile | head -n1 | awk '{print $3}')"
+          export PATCHLEVEL="$(grep '^PATCHLEVEL = ' kernel-6.6/Makefile | head -n1 | awk '{print $3}')"
+          export SUBLEVEL="$(grep '^SUBLEVEL = ' kernel-6.6/Makefile | head -n1 | awk '{print $3}')"
+          export KERNEL_VERSION="${VERSION}.${PATCHLEVEL}.${SUBLEVEL}"
+          export ASB_LEVEL="$(grep '^ASB_SPL=' kernel-6.6/build.config.common | tail -n1 | cut -d'=' -f2)"
 
-          export VERSION="$(cat kernel-6.6/Makefile | grep 'VERSION = ' | head -n 1 | sed 's/VERSION = //')"
-          export PATCHLEVEL="$(cat kernel-6.6/Makefile | grep 'PATCHLEVEL = ' | head -n 1 | sed 's/PATCHLEVEL = //')"
-          export SUBLEVEL="$(cat kernel-6.6/Makefile | grep 'SUBLEVEL = ' | head -n 1 | sed 's/SUBLEVEL = //')"
-          export KERNEL_VERSION="$VERSION.$PATCHLEVEL.$SUBLEVEL"
-          echo "Linux Kernel ARM64 $KERNEL_VERSION" >> versions.txt
-          echo "kernel_release=$KERNEL_VERSION" >> $GITHUB_ENV
+          echo "osrc_release=${OSRC_RELEASE}" >> "$GITHUB_ENV"
+          echo "kernel_release=${KERNEL_VERSION}" >> "$GITHUB_ENV"
+          echo "asb_level=${ASB_LEVEL}" >> "$GITHUB_ENV"
 
-          export ASB_LEVEL="$(cat kernel-6.6/build.config.common | grep ASB_SPL | tail | sed 's/^ASB_SPL\=//')"
-          echo "Merged $ASB_LEVEL android15-6.6 ASB Security Patch Level" >> versions.txt
-          echo "asb_level=$ASB_LEVEL" >> $GITHUB_ENV
+          {
+            echo "One UI / UN1CA A34x KernelSU-Next (pershoot/dev-susfs) + SUSFS v2.4.0"
+            echo "Based on ${OSRC_RELEASE} Samsung Open Source Kernel source"
+            echo "Linux Kernel ARM64 ${KERNEL_VERSION}"
+            echo "Merged ${ASB_LEVEL} android15-6.6 ASB Security Patch Level"
+            echo "CONFIG_KSU: $(grep '^CONFIG_KSU=' kernel_config || echo missing)"
+            echo "CONFIG_KSU_SUSFS: $(grep '^CONFIG_KSU_SUSFS=' kernel_config || echo missing)"
+          } > versions.txt
 
-          echo "osrc_release=$OSRC_RELEASE" >> build_info.txt
-          echo "asb_level=$ASB_LEVEL" >> build_info.txt
-          echo "kernel_release=$KERNEL_VERSION" >> build_info.txt
-          echo "$(grep 'BRANCH=' kernel-6.6/build.config.common)" >> build_info.txt
-          echo "$(grep 'KMI_GENERATION=' kernel-6.6/build.config.common)" >> build_info.txt
+          {
+            echo "osrc_release=${OSRC_RELEASE}"
+            echo "asb_level=${ASB_LEVEL}"
+            echo "kernel_release=${KERNEL_VERSION}"
+            echo "$(grep '^BRANCH=' kernel-6.6/build.config.common)"
+            echo "$(grep '^KMI_GENERATION=' kernel-6.6/build.config.common)"
+          } > build_info.txt
 
-      - name: Build boot image
+          cat versions.txt
+          echo "---"
+          cat build_info.txt
+
+      - name: Build One UI / UN1CA boot.img (v4, ramdisk, vbmeta)
         run: |
-          export ASB_LEVEL_SHORT="$(echo "${{ env.asb_level }}" | cut -f 1 -d'-')-$(echo $ASB_LEVEL | cut -f 2 -d'-')"
-          cat Image | gzip -n -f -9 > Image.gzip
-          python3 tools/mkbootimg -o boot.img --header_version 4 --os_version 15.0.0 --os_patch_level "$ASB_LEVEL_SHORT" --kernel Image.gzip --ramdisk tools/ramdisk --cmdline ''
-          python3 tools/avbtool append_vbmeta_image --image boot.img --vbmeta_image tools/boot_vbmeta --partition_size 33554432
+          OS_VER="${{ github.event.inputs.os_version || '15.0.0' }}"
+          ASB_LEVEL_SHORT="$(echo "${{ env.asb_level }}" | cut -f 1,2 -d'-')"
+          gzip -n -f -9 -c Image > Image.gzip
 
-      - name: Build boot image tar
+          # Match upstream UN1CA kernel_samsung_a34x boot.img format exactly
+          python3 tools/mkbootimg \
+            -o boot.img \
+            --header_version 4 \
+            --os_version "${OS_VER}" \
+            --os_patch_level "${ASB_LEVEL_SHORT}" \
+            --kernel Image.gzip \
+            --ramdisk tools/ramdisk \
+            --cmdline ''
+
+          python3 tools/avbtool append_vbmeta_image \
+            --image boot.img \
+            --vbmeta_image tools/boot_vbmeta \
+            --partition_size 33554432
+
+          echo "Built One UI boot.img:"
+          ls -lh boot.img
+
+      - name: Build Odin-flashable boot tar.md5
         run: |
-          export FILE_NAME="a34x_${{ env.kernel_release }}_${{ env.asb_level }}_${{ env.osrc_release }}"
+          FILE_NAME="a34x_oneui_ksun_susfs_${{ env.kernel_release }}_${{ env.asb_level }}_${{ env.osrc_release }}"
           lz4 -B6 --content-size -q boot.img boot.img.lz4
-          tar cvf "$FILE_NAME.tar" boot.img.lz4
-          export CHECKSUM="$(md5sum "$FILE_NAME.tar" | cut -d " " -f 1 | sed 's/ //')"
-          echo -n "$CHECKSUM" >> "$FILE_NAME.tar"
-          echo "  $FILE_NAME.tar" >> "$FILE_NAME.tar"
-          mv "$FILE_NAME.tar" "$FILE_NAME.tar.md5"
-          echo "tar_file_name=$FILE_NAME" >> $GITHUB_ENV
+          tar -cvf "${FILE_NAME}.tar" boot.img.lz4
+          CHECKSUM="$(md5sum "${FILE_NAME}.tar" | awk '{print $1}')"
+          printf '%s  %s.tar\n' "${CHECKSUM}" "${FILE_NAME}" >> "${FILE_NAME}.tar"
+          mv "${FILE_NAME}.tar" "${FILE_NAME}.tar.md5"
+          echo "tar_file_name=${FILE_NAME}" >> "$GITHUB_ENV"
 
       - name: Upload dist artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: dist-dir
           path: dist
 
-      - name: Upload Image artifact
-        uses: actions/upload-artifact@v7
+      - name: Upload kernel Image artifact
+        uses: actions/upload-artifact@v4
         with:
           name: kernel-image
-          path: Image
+          path: |
+            Image
+            Image.sha256sum
+            kernel_config
+            build_info.txt
+            versions.txt
 
-      - name: Upload TAR artifact
-        uses: actions/upload-artifact@v7
+      - name: Upload One UI boot.img artifact
+        uses: actions/upload-artifact@v4
         with:
-          name: flashable-tar
-          path: "${{ env.tar_file_name }}.tar.md5"
-          
-      - name: Upload Image artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: boot-image
+          name: oneui-boot-image
           path: boot.img
-      
 
-      - name: Upload release assets
+      - name: Upload Odin flashable tar.md5 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: oneui-flashable-tar
+          path: "${{ env.tar_file_name }}.tar.md5"
+
+      - name: Create GitHub release
         if: github.event.inputs.release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           body_path: versions.txt
-          tag_name: "${{ env.kernel_release }}_${{ env.asb_level }}_${{ env.osrc_release }}"
-          name: "${{ env.kernel_release }} - ${{ env.asb_level }} - ${{ env.osrc_release }}"
+          tag_name: "oneui-ksun-susfs-${{ env.kernel_release }}-${{ env.asb_level }}-${{ env.osrc_release }}"
+          name: "One UI A34x KSU-Next + SUSFS v2.4.0 (${{ env.kernel_release }} - ${{ env.osrc_release }})"
           files: |
             Image
             Image.sha256sum
@@ -131,4 +169,3 @@ jobs:
             build_info.txt
             boot.img
             ${{ env.tar_file_name }}.tar.md5
-
