@@ -17,7 +17,9 @@ repo init -u https://android.googlesource.com/kernel/manifest -b common-android1
 repo sync -j"$(nproc --all)"
 
 cd prebuilts/clang/host/linux-x86
-wget -nv -O clang-r536225.tar.gz "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel-2025/clang-r536225.tar.gz"
+curl -fSL --retry 6 --retry-all-errors --retry-delay 15 \
+  -o clang-r536225.tar.gz \
+  "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel-2025/clang-r536225.tar.gz"
 mkdir -p clang-r536225
 tar -xzf clang-r536225.tar.gz -C clang-r536225
 rm -f clang-r536225.tar.gz
